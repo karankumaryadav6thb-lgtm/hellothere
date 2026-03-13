@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smile Capture & Share</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    
+    <style>
+        :root {
+            --romance-pink: #ff4d6d;
+            --dark-bg: #0f172a;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background: var(--dark-bg);
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            color: white; overflow: hidden;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+        }
+
+        /* Camera Feed */
+        .video-container {
+            position: relative;
+            width: 90vw; max-width: 600px;
+            aspect-ratio: 4/3;
+            border-radius: 24px;
+            overflow: hidden;
+            border: 3px solid rgba(255, 77, 109, 0.4);
+            box-shadow: 0 0 30px rgba(255, 77, 109, 0.2);
+        }
+
+        #webcam {
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        /* Overlay UI */
+        #overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(255, 77, 109, 0.96);
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            z-index: 1000;
+            opacity: 0; pointer-events: none;
+            transition: opacity 0.6s ease;
+            text-align: center;
+        }
+
+        #overlay.active { opacity: 1; pointer-events: auto; }
+
+        .message-box {
+            padding: 2rem;
+            max-width: 85%;
+            background: white;
+            color: var(--romance-pink);
+            border-radius: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+            transform: translateY(20px);
+            transition: transform 0.6s ease;
+        }
+
+        #overlay.active .message-box { transform: translateY(0); }
+
+        .btn {
+            margin-top: 15px;
+            padding: 12px 25px;
+            border: none; border-radius: 50px;
+            font-weight: bold; cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .btn-share { background: #4338ca; color: white; margin-right: 10px; }
+        .btn-close { background: #ddd; color: #333; }
+
+        /* Floating Hearts Animation */
+        @keyframes floatHeart {
+            0% { transform: translateY(100vh) scale(0); opacity: 0; }
+            50% { opacity: 1; }
+            100% { transform: translateY(-20vh) scale(1.5); opacity: 0; }
+        }
+        .heart {
+            position: absolute; pointer-events: none;
+            z-index: 999; animation: floatHeart 4s linear forwards;
+            font-size: 2rem;
+        }
+
+        .status-pill {
+            position: absolute; top: 20px;
+            background: rgba(0,0,0,0.6);
+            padding: 8px 20px; border-radius: 20px;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="status-pill" id="status">Initializing AI...</div>
+
+    <div class="video-container" id="camera-ui">
+        <video id="webcam" playsinline></video>
+    </div>
+
+    <div id="overlay">
+        <div class="message-box">
+            <h1 id="main-msg">Aww! 😍</h1>
+            <p id="sub-msg">Your smile just made my day. I love you! ❤️</p>
+            
+            <div id="action-area">
+                <button class="btn btn-share" id="record-btn">🎥 Record & Share Moment</button>
+                <button class="btn btn-close" id="close-overlay">Close</button>
+            </div>
+            <p id="share-status" style="font-size: 0.8rem; margin-top: 10px;"></p>
+        </div>
+    </div>
+
+    <audio id="success-sound" src="https://assets.mixkit.co/active_storage/sfx/2013/2013-preview.mp3"></audio>
+
+    <script>
+        const videoElement = document.getElementById('webcam');
+        const overlay = document.getElementById('overlay');
+        const statusPill = document.getElementById('status');
+        const recordBtn = document.getElementById('record-btn');
+        const shareStatus = document.getElementById('share-status');
+        
+        let mediaRecorder;
+        let recordedChunks = [];
+        let isSmileActive = false;
+
+        const messages = [
+            "Your smile is my favorite view! 😍",
+            "Aww! You look beautiful when you smile ❤️",
+            "That smile just lit up the whole room! ✨",
+            "I love seeing you this happy! 💖"
+        ];
+
+        // 1. MediaPipe Setup
+        const faceMesh = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+        });
+
+        faceMesh.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        faceMesh.onResults(onResults);
+
+        function onResults(results) {
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks[0]) {
+                statusPill.innerText = "Face Detected: Smile for me!";
+                const landmarks = results.multiFaceLandmarks[0];
+                
+                // Smile detection using mouth corner distance vs face width
+                const mouthWidth = Math.hypot(landmarks[61].x - landmarks[291].x, landmarks[61].y - landmarks[291].y);
+                const faceWidth = Math.hypot(landmarks[454].x - landmarks[234].x, landmarks[454].y - landmarks[234].y);
+                
+                const smileRatio = mouthWidth / faceWidth;
+
+                if (smileRatio > 0.49 && !isSmileActive) {
+                    triggerSurprise();
+                }
+            } else {
+                statusPill.innerText = "Position your face in the camera";
+            }
+        }
+
+        // 2. Surprise Logic
+        function triggerSurprise() {
+            isSmileActive = true;
+            document.getElementById('main-msg').innerText = messages[Math.floor(Math.random() * messages.length)];
+            document.getElementById('success-sound').play();
+            overlay.classList.add('active');
+            
+            // Floating Hearts
+            const interval = setInterval(() => {
+                if(!isSmileActive) clearInterval(interval);
+                const heart = document.createElement('div');
+                heart.innerHTML = '❤️';
+                heart.className = 'heart';
+                heart.style.left = Math.random() * 100 + 'vw';
+                document.body.appendChild(heart);
+                setTimeout(() => heart.remove(), 4000);
+            }, 300);
+        }
+
+        // 3. Recording Logic
+        recordBtn.onclick = async () => {
+            recordBtn.disabled = true;
+            shareStatus.innerText = "Recording 5 seconds...";
+            
+            const stream = videoElement.captureStream ? videoElement.captureStream() : videoElement.srcObject;
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+            recordedChunks = [];
+
+            mediaRecorder.ondataavailable = (e) => { if(e.data.size > 0) recordedChunks.push(e.data); };
+            
+            mediaRecorder.onstop = async () => {
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                shareStatus.innerText = "Video ready! (Server logic required for email)";
+                
+                // Here you would typically use FormData to send to a backend:
+                /*
+                const formData = new FormData();
+                formData.append('video', blob, 'smile.webm');
+                await fetch('/upload', { method: 'POST', body: formData });
+                */
+                
+                // For demo: Download locally
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = 'my-smile.webm'; a.click();
+            };
+
+            mediaRecorder.start();
+            setTimeout(() => mediaRecorder.stop(), 5000); // Record for 5 seconds
+        };
+
+        // 4. Initialization
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await faceMesh.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+
+        // Start everything on first user click (Browser requirement for audio/camera)
+        window.onclick = () => {
+            if(statusPill.innerText === "Initializing AI...") {
+                camera.start();
+                statusPill.innerText = "Camera Starting...";
+            }
+        };
+
+        document.getElementById('close-overlay').onclick = () => {
+            overlay.classList.remove('active');
+            isSmileActive = false;
+            recordBtn.disabled = false;
+            shareStatus.innerText = "";
+        };
+    </script>
+</body>
+</html>
